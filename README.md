@@ -2,9 +2,11 @@
 
 简体中文 · [English](README.en.md)
 
-A lightweight macOS monitor for the space beside your MacBook’s camera notch. Built with Swift, AppKit and C. Tested on an M5 Max MacBook Pro running macOS 26.5. The interface supports English and Simplified Chinese.
+**为 MacBook 刘海而生的开源系统监控工具。**
 
-NotchVitals 在 MacBook 刘海两侧显示实时数据，下浮面板再提供四个位置。六个位置都可以独立配置。比如左侧看 CPU 温度，右侧看网速，下方看内存、CPU 使用率和两只风扇的转速。
+NotchVitals 把两项实时读数放在摄像头刘海两侧。抬眼就能看到 CPU 均温和风扇转速，展开下方面板还能再看四项。六个位置都能自定义。
+
+如果它让你的刘海变得更实用，欢迎把 [NotchVitals](https://github.com/ByteChos1n/NotchVitals) 推荐给用 MacBook 的朋友，或在 GitHub 点个 Star。也欢迎在 [Issues](https://github.com/ByteChos1n/NotchVitals/issues) 分享你的机型和使用体验，帮助项目适配更多 Mac。
 
 常驻两侧时，收起详情面板会暂停仅供面板使用的采样。悬停和单击模式完全收起后，定时采样也会暂停。[查看 v1.0.1 的实测 CPU 占用和测试条件](https://github.com/ByteChos1n/NotchVitals/releases/tag/v1.0.1)。
 
@@ -12,11 +14,11 @@ NotchVitals 在 MacBook 刘海两侧显示实时数据，下浮面板再提供�
 
 [下载最新版本](https://github.com/ByteChos1n/NotchVitals/releases/latest) · [查看所有版本](https://github.com/ByteChos1n/NotchVitals/releases)
 
-下载 `arm64.dmg` 结尾的文件，打开后将 NotchVitals 拖到 Applications 文件夹，再从「应用程序」启动。升级前请先退出旧版。需要带刘海的 Apple 芯片 MacBook 和 macOS 26 或更高版本。安装包采用本地签名，未经 Apple 公证，系统可能阻止首次打开。请核对发布页的 SHA-256，也可以按下方步骤从源码构建。
+下载 `arm64.dmg` 结尾的文件，打开后将 NotchVitals 拖到 Applications 文件夹，再从「应用程序」启动。升级前请先退出旧版。需要 Apple 芯片 Mac 和 macOS 26 或更高版本。安装包采用本地签名，未经 Apple 公证，系统可能阻止首次打开。请核对发布页的 SHA-256，也可以按下方步骤从源码构建。
 
 ## 构建与运行
 
-需要带刘海的 Apple 芯片 MacBook、macOS 26 或更高版本，以及带 macOS 26 SDK 的 Xcode 26 工具链。无需安装第三方依赖。
+需要 Apple 芯片 Mac、macOS 26 或更高版本，以及带 macOS 26 SDK 的 Xcode 26 工具链。无需安装第三方依赖。
 
 ```sh
 git clone https://github.com/ByteChos1n/NotchVitals.git
@@ -26,21 +28,44 @@ sh build.sh
 open "$HOME/Applications/NotchVitals.app"
 ```
 
+如需测试交互，可运行 `sh Tests/run.sh --ui`。它会短暂显示窗口并执行两次本地采样，文本导出测试使用独立剪贴板。
+
 脚本在当前用户的 Applications 目录生成本地签名的应用。重新构建前请先退出正在运行的版本。应用没有 Dock 图标，也不会自动添加登录项。
 
 ## 使用
 
-**右键点击刘海两侧**打开设置。也可以在下浮面板点击「设置」，或在应用运行时再次打开 NotchVitals。
+**有刘海屏时，右键点击刘海两侧**打开设置。也可以在下浮面板点击「设置」，或在应用运行时再次打开 NotchVitals。
 
 | 菜单 | 可选内容 |
 | --- | --- |
-| 显示方式 | 常驻两侧、悬停显示两侧、悬停显示下方、单击显示两侧、单击显示下方 |
+| 显示方式 | 常驻两侧、悬停显示两侧、悬停显示下方、单击显示两侧、单击显示下方、菜单栏紧凑显示 |
 | 语言 / Language | 跟随系统、简体中文或 English，切换后立即生效 |
 | 配色方案 | 原生使用透明菜单栏和系统玻璃面板，融入使用黑底与绿蓝文字 |
 | 快速布局 | 默认指标、内存与网速、温度与网速、电池与温度 |
 | 自定义显示 | 刘海左侧、右侧和下方 1–4，各自选择指标 |
 
-单击模式下，点击刘海两侧展开，再点一次或点击外部收起。配置保存在本机。选择「在 GitHub 上点个 Star」只会打开项目主页，不会自动操作你的账号。菜单底部可以查看详情或退出。
+单击模式下，点击刘海两侧展开，再点一次或点击外部收起。配置保存在本机。在「支持开源项目」中可以复制项目链接，或打开 GitHub 主页自行点 Star。菜单底部可以查看详情或退出。
+
+### 找出 CPU 占用和发热的线索
+
+<img src="docs/diagnosis-zh.png" width="504" alt="性能诊断界面使用模拟数据展示三段 CPU 采样与温度变化">
+
+*图中进程和读数为演示数据。*
+
+1. 在机器发热或卡顿时，单击下浮面板上方任一读数，或选择「设置 → 性能诊断…」。保持原来的操作约 6 秒，关闭窗口可提前停止。
+2. 查看三个约 2 秒的区间。整机 CPU 以所有核心为 100%，进程以一个核心为 100%，多线程任务可以超过 100%。表格按系统返回的进程名合并，显示全程平均占用前五组。悬停查看组内 CPU 时间最多的进程。仅当它在最后一次采样仍可见时才显示 PID，便于在活动监视器中核对。
+3. 选择「预览报告」。如果不希望透露应用名，先勾选「隐藏进程名」。把「拖到 AI 对话框」拖入支持文本的输入框，或点「复制给 AI」后粘贴。报告附有分析请求，建议补充当时正在做什么。
+4. 每次只调整一项。例如暂停一段视频，其他操作保持不变，再点「重新采样」。窗口和报告会保留前一次的整机 CPU 均值与结束时的 CPU 均温，方便对照。
+
+同名进程合计连续三段达到单核的 50% 时，工具会建议检查对应任务。这是筛选线索的经验值，正常编译或导出视频也可能达到。**CPU 均温不能直接定位发热进程。** 结合 macOS 热状态和重复测量判断。进程名可能被系统截短，同名也可能属于不同应用。只有相邻两次均可读且身份一致的进程才能计入，短时运行或权限受限的任务可能漏计。「—」表示缺测。首尾温度不全时，概览会标注有效均温的峰值。
+
+仅在主动诊断时读取进程计数。报告默认含进程名、芯片型号和系统版本，不含 PID、命令行和文件路径。应用不保存报告、不连接 AI 服务、不结束进程。关闭诊断窗口或屏幕休眠会清除窗口内的结果。复制或拖出后的文本由剪贴板或接收应用管理。
+
+### 兼容显示
+
+纯黑菜单栏会让刘海轮廓隐去。如果希望两项读数靠在一起，在「显示方式」中选择「菜单栏紧凑显示」。如果右上角空间不足，重新打开应用即可进入设置并切回刘海布局。
+
+**Mac mini 等无刘海设备**会在系统菜单栏显示两项读数。首次使用默认为 CPU 和内存占用率。单击读数展开或收起详情，右键打开设置。菜单栏文字跟随系统，配色方案用于详情面板。MacBook 合盖后只使用外接屏时也会切换到此模式，重新检测到刘海屏后恢复原来的显示方式。自定义指标在两种模式间共享。
 
 ## 读数说明
 
@@ -58,7 +83,7 @@ open "$HOME/Applications/NotchVitals.app"
 
 从 v1.0.1 起，面板显示运行设备的芯片名称，读取失败时显示「Mac」。如果仍在使用 v1.0.0，请下载新版替换旧应用。
 
-当前的温度和风扇传感器键针对 **M5 Max**。其他芯片可能缺少传感器或返回不同含义的读数。没有刘海的屏幕不显示监控条。传感器访问仅用于读取，应用不调节风扇，不上传监控数据。
+当前的温度和风扇传感器键针对 **M5 Max**。其他芯片可能缺少传感器或返回不同含义的读数。传感器访问仅用于读取，应用不调节风扇，不上传监控数据。
 
 M5 系列传感器键参考了 [Stats 的传感器列表](https://github.com/exelban/stats/blob/master/Modules/Sensors/values.swift)（[MIT](https://github.com/exelban/stats/blob/master/LICENSE)，© 2019 Serhiy Mytrovtsiy）。修改其他机型的支持时，请同时检查 `Sensors.c` 的键表和 `Metrics.swift` 的索引。
 

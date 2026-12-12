@@ -124,6 +124,11 @@ struct Snapshot {
     lazy var battery = batteryLevel()
     lazy var battTemp = sensor(20)
 
+    mutating func fanSpeed(_ key:Metric = .fan) -> Double {
+        func valid(_ speed:Double) -> Double { (0..<10000).contains(speed) ? speed : .nan }
+        return key == .fan ? fmax(valid(fan1),valid(fan2)) : valid(key == .fan1 ? fan1 : fan2)
+    }
+
     mutating func read(_ key:Metric, compact:Bool) -> Reading {
         let title = compact ? key.names.1 : key.names.0
         func value(_ n:Double, _ suffix:String, title label:String? = nil) -> Reading {
@@ -140,9 +145,7 @@ struct Snapshot {
             let text = gb.isFinite && gb >= 0 ? String(format:"%.1f",gb)+(compact ? "" : "G") : "—"
             return .value(compact ? title+" G" : title,text)
         case .fan,.fan1,.fan2:
-            func valid(_ speed:Double) -> Double { (0..<10000).contains(speed) ? speed : .nan }
-            let speed = key == .fan ? fmax(valid(fan1),valid(fan2)) : valid(key == .fan1 ? fan1 : fan2)
-            return value(speed,"",title:compact ? title : (key == .fan ? tr("最高","Max") : title)+" RPM")
+            return value(fanSpeed(key),"",title:compact ? title : (key == .fan ? tr("最高","Max") : title)+" RPM")
         }
     }
 }
@@ -176,10 +179,14 @@ let chipName: String = {
     return chipDisplayName(String(validatingCString:name))
 }()
 
-func appUsage(reset:Bool) -> String {
+struct AppUsage: Equatable {
+    let cpu, memory: String
+}
+
+func appUsage(reset:Bool) -> AppUsage {
     var mb = Double.nan
     let cpu = processUsage(reset ? 1 : 0, &mb)
     let percent = cpu.isFinite ? String(format:"%.2f%%",cpu) : "—"
     let memory = mb.isFinite ? String(format:"%.0f MB",mb) : "—"
-    return "\(chipName)  ·  \(tr("本应用","App"))  CPU \(percent)   \(tr("内存","RAM")) \(memory)"
+    return AppUsage(cpu:percent,memory:memory)
 }

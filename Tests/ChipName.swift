@@ -10,15 +10,16 @@ struct ChipNameTests {
         precondition(chipDisplayName(nil) == "Mac")
         precondition(chipDisplayName("   ") == "Mac")
         precondition(chipDisplayName("Apple") == "Mac")
+        checkDiagnosis()
         let expected = chipDisplayName(CommandLine.arguments[1])
         precondition(chipName == expected)
-        precondition(appUsage(reset:true).hasPrefix(expected + "  ·  "))
+        let initial = appUsage(reset:true)
+        precondition(initial.cpu == "—" && (initial.memory.hasSuffix(" MB") || initial.memory == "—"))
         precondition(Language.resolve(["zh-Hans-SG","en"]) == .chinese)
         precondition(Language.resolve(["en-GB","zh-Hans"]) == .english)
         precondition(Language.resolve(["fr"]) == .english)
         Language.current = .english
         precondition(Metric.network.names.0 == "Network Speed")
-        precondition(appUsage(reset:true).contains("App") && appUsage(reset:true).contains("RAM"))
         let english = presets.map { $0.1 }
         Language.current = .chinese
         precondition(Metric.network.names.0 == "网络速度")

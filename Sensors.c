@@ -47,24 +47,38 @@ double sensor(unsigned index){
 }
 
 #include <mach/mach.h>
-double cpuUsage(int reset) {
-    static host_cpu_load_info_data_t previous;
-    static int ready;
+typedef struct { host_cpu_load_info_data_t ticks; int ready; } CPUHistory;
+static double measureCPU(CPUHistory *previous, int reset) {
+    if (reset) previous->ready = 0;
     host_cpu_load_info_data_t now;
     mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
     static host_t host;
     if (!host) host = mach_host_self();
     if (host_statistics(host, HOST_CPU_LOAD_INFO,
-                        (host_info_t)&now, &count) != KERN_SUCCESS) return NAN;
+                        (host_info_t)&now, &count) != KERN_SUCCESS) {
+        previous->ready = 0;
+        return NAN;
+    }
     uint64_t total = 0, idle = 0;
     for (int k = 0; k < CPU_STATE_MAX; k++) {
-        uint32_t delta = now.cpu_ticks[k] - previous.cpu_ticks[k];
+        uint32_t delta = now.cpu_ticks[k] - previous->ticks.cpu_ticks[k];
         total += delta;
         if (k == CPU_STATE_IDLE) idle = delta;
     }
-    previous = now;
-    if (reset || !ready) { ready = 1; return NAN; }
+    previous->ticks = now;
+    if (!previous->ready) { previous->ready = 1; return NAN; }
     return total ? 100.0 * (total - idle) / total : NAN;
+}
+
+// Both run on the main thread. A diagnostic must not reset the menu bar sampler.
+double cpuUsage(int reset) {
+    static CPUHistory menu;
+    return measureCPU(&menu,reset);
+}
+
+double diagnosticCPU(int reset) {
+    static CPUHistory scan;
+    return measureCPU(&scan,reset);
 }
 
 #include <sys/sysctl.h>
