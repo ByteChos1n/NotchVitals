@@ -4,6 +4,12 @@ A lightweight macOS monitor for the space beside your MacBook’s camera notch. 
 
 NotchVitals 在 MacBook 刘海两侧显示实时数据，下浮面板再提供四个位置。六个位置都可以独立配置。比如左侧看 CPU 温度，右侧看网速，下方看内存、CPU 使用率和两只风扇的转速。
 
+## 下载安装
+
+[下载最新版本](https://github.com/ByteChos1n/NotchVitals/releases/latest) · [查看所有版本](https://github.com/ByteChos1n/NotchVitals/releases)
+
+下载 `arm64.dmg` 结尾的文件，打开后将 NotchVitals 拖到 Applications 文件夹，再从「应用程序」启动。升级前请先退出旧版。需要带刘海的 Apple 芯片 MacBook 和 macOS 26 或更高版本。安装包采用本地签名，未经 Apple 公证，系统可能阻止首次打开。请核对发布页的 SHA-256，也可以按下方步骤从源码构建。
+
 ## 构建与运行
 
 需要带刘海的 Apple 芯片 MacBook、macOS 26 或更高版本，以及带 macOS 26 SDK 的 Xcode 26 工具链。无需安装第三方依赖。
