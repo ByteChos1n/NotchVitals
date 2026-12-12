@@ -122,3 +122,27 @@ int networkTotals(double *received, double *sent) {
     }
     return signature;
 }
+
+#include <libproc.h>
+#include <mach/mach_time.h>
+#include <unistd.h>
+
+// Both counters use Mach ticks. One fully busy core corresponds to 100%.
+double processUsage(int reset, double *memoryMB) {
+    static uint64_t lastTime, lastCPU;
+    struct rusage_info_v2 usage;
+    *memoryMB = NAN;
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)&usage)) {
+        lastTime = 0;
+        return NAN;
+    }
+    uint64_t now = mach_absolute_time();
+    uint64_t cpu = usage.ri_user_time + usage.ri_system_time;
+    *memoryMB = usage.ri_phys_footprint / 1000000.0;
+    double percent = NAN;
+    if (!reset && lastTime && now > lastTime && cpu >= lastCPU)
+        percent = 100.0 * (cpu-lastCPU) / (now-lastTime);
+    lastTime = now;
+    lastCPU = cpu;
+    return percent;
+}

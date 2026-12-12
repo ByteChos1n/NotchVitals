@@ -127,3 +127,27 @@ func batteryLevel() -> Double {
     }
     return .nan
 }
+
+func chipDisplayName(_ brand:String?) -> String {
+    var name = brand?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+    if name.hasPrefix("Apple ") { name.removeFirst("Apple ".count) }
+    return name.isEmpty || name == "Apple" ? "Mac" : name
+}
+
+// Query once per process, on the machine running the app.
+let chipName: String = {
+    var name = [CChar](repeating:0,count:128)
+    var size = name.count
+    let status = sysctlbyname("machdep.cpu.brand_string",&name,&size,nil,0)
+    guard status == 0, size > 0, size <= name.count else { return chipDisplayName(nil) }
+    name[name.count-1] = 0
+    return chipDisplayName(String(validatingCString:name))
+}()
+
+func appUsage(reset:Bool) -> String {
+    var mb = Double.nan
+    let cpu = processUsage(reset ? 1 : 0, &mb)
+    let percent = cpu.isFinite ? String(format:"%.2f%%",cpu) : "—"
+    let memory = mb.isFinite ? String(format:"%.0f MB",mb) : "—"
+    return "\(chipName)  ·  本应用  CPU \(percent)   内存 \(memory)"
+}

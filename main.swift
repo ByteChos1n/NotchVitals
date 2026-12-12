@@ -1,4 +1,6 @@
 import Cocoa
+import QuartzCore
+import CoreText
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let mint = NSColor(srgbRed:0.38,green:0.93,blue:0.81,alpha:1)
@@ -18,6 +20,10 @@ var mode = Mode(rawValue:prefs.integer(forKey:"mode")) ?? .pinned
 var blend = prefs.bool(forKey:"blend")
 var outsideClick: Any?
 var expanded = false, inMenu = false
+let usageRect = NSRect(x:7,y:55,width:229,height:28)
+func metricRect(_ index:Int) -> NSRect {
+    NSRect(x:8+80*(index-2),y:6,width:80,height:44)
+}
 let settingsRect = NSRect(x:240,y:58,width:80,height:20)
 
 final class Display:NSView {
@@ -79,21 +85,57 @@ final class Display:NSView {
     scheduleClose()
  }
  @objc func choose(_ item:NSMenuItem) { (item.representedObject as? () -> Void)?() }
- func label(_ s:String, _ x:CGFloat,_ y:CGFloat,_ width:CGFloat,_ size:CGFloat,_ color:NSColor){
- let weight:NSFont.Weight = blend ? .semibold : (detail ? .medium : .regular)
- var font = blend || (detail && size >= 16) ? NSFont.monospacedDigitSystemFont(ofSize:size,weight:weight)
-                                            : NSFont.systemFont(ofSize:size,weight:weight)
- var w = s.size(withAttributes:[.font:font]).width
- if w > width-2 {
-    font = NSFontManager.shared.convert(font,toSize:size*(width-2)/w)
-    w = s.size(withAttributes:[.font:font]).width
+ // Each screen position owns one line. Replacing a reading releases the old glyphs.
+ private struct TextRun {
+    let text:String
+    let font:NSFont
+    let line:CTLine
+    let width:CGFloat
+    let ascent:CGFloat
  }
- let attrs:[NSAttributedString.Key:Any] = [.font:font,.foregroundColor:color]
- s.draw(at:NSPoint(x:x+(width-w)/2,y:y+(size-font.pointSize)/2),withAttributes:attrs)
+ private var lines = [Int:TextRun]()
+ private var fonts = [Int:NSFont]()
+
+ private func font(_ size:CGFloat, digits:Bool) -> NSFont {
+    let key = Int(size*2)*4 + (blend ? 2 : 0) + (digits ? 1 : 0)
+    if let f = fonts[key] { return f }
+    let weight:NSFont.Weight = blend ? .semibold : (detail ? .medium : .regular)
+    let f = digits ? NSFont.monospacedDigitSystemFont(ofSize:size,weight:weight)
+                   : NSFont.systemFont(ofSize:size,weight:weight)
+    fonts[key] = f
+    return f
+ }
+
+ private func text(_ string:String, at point:NSPoint, font:NSFont, color:NSColor, centeredIn width:CGFloat = 0) {
+    let key = Int(point.x*2)*256 + Int(point.y*2)
+    let run:TextRun
+    if let old = lines[key], old.text == string, old.font === font {
+        run = old
+    } else {
+        let attr:NSAttributedString.Key = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string:string,attributes:[.font:font,attr:true]))
+        run = TextRun(text:string,font:font,line:line,width:CGFloat(CTLineGetTypographicBounds(line,nil,nil,nil)),ascent:font.ascender)
+        lines[key] = run
+    }
+    let scale = width > 0 && run.width > width-2 ? (width-2)/run.width : 1
+    let left = point.x + (width > 0 ? (width-run.width*scale)/2 : 0)
+    let baseline = point.y + run.ascent*scale + font.pointSize*(1-scale)/2
+    guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    ctx.saveGState()
+    ctx.translateBy(x:(left*2).rounded()/2,y:(baseline*2).rounded()/2)
+    ctx.scaleBy(x:scale,y:-scale)
+    ctx.textMatrix = .identity
+    ctx.textPosition = .zero
+    color.setFill()
+    CTLineDraw(run.line,ctx)
+    ctx.restoreGState()
+ }
+
+ func label(_ s:String,_ x:CGFloat,_ y:CGFloat,_ width:CGFloat,_ size:CGFloat,_ color:NSColor) {
+    text(s,at:NSPoint(x:x,y:y),font:font(size,digits:blend || (detail && size >= 16)),color:color,centeredIn:width)
  }
  func drawRates(_ up:Rate, _ down:Rate, at x:CGFloat, tint:NSColor) {
-    let size:CGFloat = detail ? 12 : 9.5
-    let font = NSFont.monospacedDigitSystemFont(ofSize:size,weight:blend ? .semibold : (detail ? .medium : .regular))
+    let font = self.font(detail ? 12 : 9.5,digits:true)
     let arrowX = x + (detail ? 9 : 4)
     let textX = x + (detail ? 16 : 8)
     let half:CGFloat = detail ? 4 : 3.5
@@ -118,12 +160,12 @@ final class Display:NSView {
         path.stroke()
         let y = mid - font.ascender + font.capHeight/2
         let origin = NSPoint(x:textX,y:(y*2).rounded()/2)
-        let text = detail ? rate.digits : rate.digits + rate.unit.prefix(1)
-        text.draw(at:origin,withAttributes:[.font:font,.foregroundColor:color])
+        let digits = detail ? rate.digits : rate.digits + rate.unit.prefix(1)
+        text(digits,at:origin,font:font,color:color)
         if detail && !rate.unit.isEmpty {
-            let unitFont = NSFont.systemFont(ofSize:10,weight:.medium)
+            let unitFont = self.font(10,digits:false)
             let unitColor = blend ? color.withAlphaComponent(0.82) : NSColor.secondaryLabelColor
-            rate.unit.draw(at:NSPoint(x:x+46,y:origin.y+2),withAttributes:[.font:unitFont,.foregroundColor:unitColor])
+            text(rate.unit,at:NSPoint(x:x+46,y:origin.y+2),font:unitFont,color:unitColor)
         }
     }
  }
@@ -145,6 +187,7 @@ final class Display:NSView {
  }
  for i in (detail ? 2..<6 : 0..<2) {
     let x:CGFloat = detail ? CGFloat(i-2)*80+8 : (i == 0 ? 1 : w-35)
+    if detail && !needsToDraw(metricRect(i)) { continue }
     if !detail && !rect.intersects(NSRect(x:x,y:0,width:34,height:bounds.height)) { continue }
     let native:NSColor = detail ? .labelColor : .black.withAlphaComponent(0.81)
     let tint = blend ? (i == 0 || i == 2 || i == 3 ? mint : blue) : native
@@ -164,8 +207,8 @@ final class Display:NSView {
  (blend ? NSColor.white.withAlphaComponent(0.16) : NSColor.separatorColor).setFill()
  NSRect(x:16,y:53,width:w-32,height:0.5).fill()
  for x:CGFloat in [88,168,248] { NSRect(x:x,y:13,width:0.5,height:30).fill() }
- label("M5 Max  ·  每 2 秒刷新",8,61,162,10.5,blend ? .lightGray : .secondaryLabelColor)
- guard blend else { return }
+ if needsToDraw(usageRect) { label(usageText,8,61,224,10.5,blend ? .lightGray : .secondaryLabelColor) }
+ guard blend && needsToDraw(settingsRect) else { return }
  NSColor.white.withAlphaComponent(0.12).setFill()
  NSBezierPath(roundedRect:settingsRect,xRadius:10,yRadius:10).fill()
  label("设置 ▾",settingsRect.minX,settingsRect.midY-7,settingsRect.width,11,.white)
@@ -179,7 +222,8 @@ final class Display:NSView {
 }
 // Defer glass, button and tracking resources until the first expansion.
 var pop:NSPanel?
-weak var detailView:Display?
+private var panels = [Bool:(window:NSPanel,view:Display)]()
+var detailView: Display? { panels[blend]?.view }
 var panelVisible: Bool { pop?.isVisible == true }
 var popFrame: NSRect { NSRect(x:strip.frame.midX-168,y:strip.frame.minY-87,width:336,height:84) }
 func panel(_ detail:Bool)->NSPanel {
@@ -188,9 +232,11 @@ func panel(_ detail:Bool)->NSPanel {
  p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.stationary,.ignoresCycle]
  p.isOpaque=false; p.backgroundColor = .clear; p.hasShadow=detail
  p.hidesOnDeactivate=false
+ p.animationBehavior = .none
  let view = Display()
+ view.wantsLayer = true
  view.detail = detail
- if detail { detailView = view }
+ if detail { panels[blend] = (p,view) }
  if detail && !blend {
     let glass = NSGlassEffectView(frame:NSRect(origin:.zero,size:popFrame.size))
     let settingsButton = NSButton(title:"设置 ▾",target:view,action:#selector(Display.settings))
@@ -202,7 +248,6 @@ func panel(_ detail:Bool)->NSPanel {
     glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
     view.frame = glass.bounds
     view.autoresizingMask = [.width,.height]
-    view.wantsLayer = true
     glass.contentView = view
     p.contentView = glass
     settingsButton.controlSize = .small
@@ -217,19 +262,38 @@ var closeTimer: Timer?, refresh: Timer?
 var asleep = false
 var visibleSlots = 0..<0
 
-func sample(resetCPU:Bool = false) {
-    let rates:Reading = slots[visibleSlots].contains(.network) ? traffic.read() : .rates(.missing,.missing)
-    var snapshot = Snapshot(resetCPU:resetCPU,rates:rates)
+var usageText = ""
+var lastSnapshot = Snapshot(resetCPU:true,rates:.rates(.missing,.missing))
+func sample(resetCPU:Bool = false, opening:Bool = false) {
+    if visibleSlots.contains(2) {
+        let text = appUsage(reset:opening)
+        if text != usageText {
+            usageText = text
+            detailView?.setNeedsDisplay(usageRect)
+        }
+    }
+    // Reuse the pinned readings when adding detail slots between scheduled ticks.
+    let reuse = opening && refresh != nil
+    var snapshot = reuse ? lastSnapshot : Snapshot(resetCPU:resetCPU,rates:.rates(.missing,.missing))
+    if reuse {
+        snapshot.resetCPU = resetCPU
+        if resetCPU { snapshot.cpu = cpuUsage(1) }
+    }
+    if slots[visibleSlots].contains(.network) && (!reuse || !slots.prefix(2).contains(.network)) {
+        snapshot.rates = traffic.read()
+    }
     for i in visibleSlots {
+        if reuse && i < 2 { continue }
         let next = snapshot.read(slots[i],compact:i<2)
         guard next != readings[i] else { continue }
         readings[i] = next
-        if i >= 2 { detailView?.needsDisplay = true }
+        if i >= 2 { detailView?.setNeedsDisplay(metricRect(i)) }
         else if let view = strip.contentView {
             // Always invalidate the entire side, including its label and background.
             view.setNeedsDisplay(NSRect(x:i == 0 ? 0 : view.bounds.width-35,y:0,width:35,height:view.bounds.height))
         }
     }
+    if visibleSlots.lowerBound == 0 { lastSnapshot = snapshot }
 }
 
 // Change the sampling plan only on visibility or configuration changes.
@@ -243,9 +307,10 @@ func monitor(_ range:Range<Int>) {
     let cpu = entering.contains(.cpu) && !old.contains(.cpu)
     if network { traffic.last = nil }
     if range.count < old.count { return }
-    sample(resetCPU:cpu)
+    let opening = range.contains(2) && !old.indices.contains(2)
+    sample(resetCPU:cpu,opening:opening)
+    if refresh != nil { return }
     let warmup = cpu || network
-    refresh?.invalidate()
     let timer = Timer(fire:Date(timeIntervalSinceNow:warmup ? 0.5 : 2),interval:2,repeats:true){ _ in sample() }
     timer.tolerance = 0.2
     RunLoop.main.add(timer,forMode:.common)
@@ -264,28 +329,27 @@ func reveal(details:Bool = false) {
     let showPanel = !mode.sideOnly || details || panelVisible
     monitor((mode.bottomOnly ? 2 : 0)..<(showPanel ? 6 : 2))
     if first && mode.sideOnly {
-        strip.contentView?.display()
+        strip.contentView?.needsDisplay = true
         animate(strip)
     }
     if showPanel && !panelVisible {
-        let window = pop ?? panel(true)
+        let window = panels[blend]?.window ?? panel(true)
         pop = window
-        window.setFrame(popFrame,display:false)
-        detailView?.display()
+        if window.frame != popFrame { window.setFrame(popFrame,display:false) }
+        detailView?.needsDisplay = true
         animate(window)
         window.orderFrontRegardless()
     }
 }
 func animate(_ panel:NSPanel) {
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-    panel.alphaValue = 0.08
-    let end = panel.frame
-    if panel === pop { panel.setFrame(end.offsetBy(dx:0,dy:10),display:true) }
-    NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0.17
-        panel.animator().alphaValue = 1
-        if panel === pop { panel.animator().setFrame(end,display:true) }
-    }
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+          let layer = panel.contentView?.layer else { return }
+    // Keep the window stationary. Core Animation handles the transition.
+    let fade = CABasicAnimation(keyPath:"opacity")
+    fade.fromValue = 0.08
+    fade.toValue = 1
+    fade.duration = 0.17
+    layer.add(fade,forKey:"reveal")
 }
 func scheduleClose() {
     closeTimer?.invalidate()

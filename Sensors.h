@@ -3,3 +3,4 @@ double cpuUsage(int reset);
 double memoryUsed(void);
 double swapUsed(void);
 int networkTotals(double *received, double *sent);
+double processUsage(int reset, double *memoryMB);

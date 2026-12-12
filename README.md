@@ -4,6 +4,8 @@ A lightweight macOS monitor for the space beside your MacBook’s camera notch. 
 
 NotchVitals 在 MacBook 刘海两侧显示实时数据，下浮面板再提供四个位置。六个位置都可以独立配置。比如左侧看 CPU 温度，右侧看网速，下方看内存、CPU 使用率和两只风扇的转速。
 
+常驻两侧时，收起详情面板会暂停仅供面板使用的采样。悬停和单击模式完全收起后，定时采样也会暂停。[查看 v1.0.1 的实测 CPU 占用和测试条件](https://github.com/ByteChos1n/NotchVitals/releases/tag/v1.0.1)。
+
 ## 下载安装
 
 [下载最新版本](https://github.com/ByteChos1n/NotchVitals/releases/latest) · [查看所有版本](https://github.com/ByteChos1n/NotchVitals/releases)
@@ -17,6 +19,7 @@ NotchVitals 在 MacBook 刘海两侧显示实时数据，下浮面板再提供�
 ```sh
 git clone https://github.com/ByteChos1n/NotchVitals.git
 cd NotchVitals
+sh Tests/run.sh
 sh build.sh
 open "$HOME/Applications/NotchVitals.app"
 ```
@@ -44,11 +47,15 @@ open "$HOME/Applications/NotchVitals.app"
 - **网络速度** 在同一格显示 ↑ 上传和 ↓ 下载，按 en 系列网卡的字节计数差计算。包含局域网流量，不单独叠加 VPN 隧道流量。紧凑模式下 K、M、G 分别代表 KB/s、MB/s、GB/s。
 - **电池** 可显示电量百分比或温度。
 
+面板底部「本应用」显示 NotchVitals 进程自身的 CPU 使用率（单个核心满载为 100%）和物理内存占用（MB）。只在展开时读取，首次计算 CPU 使用率需要两次采样。
+
 正常刷新周期为 2 秒。首次采样或网卡切换时，等待读数期间显示「—」。面板收起后停止采集仅在面板中显示的指标，屏幕休眠时暂停采样。
 
 ## 兼容性与隐私
 
-当前的温度和风扇传感器键针对 **M5 Max**，下浮面板中的机型文字也是固定的。其他芯片可能缺少传感器或返回不同含义的读数。没有刘海的屏幕不显示监控条。传感器访问仅用于读取，应用不调节风扇，不上传监控数据。
+从 v1.0.1 起，面板显示运行设备的芯片名称，读取失败时显示「Mac」。如果仍在使用 v1.0.0，请下载新版替换旧应用。
+
+当前的温度和风扇传感器键针对 **M5 Max**。其他芯片可能缺少传感器或返回不同含义的读数。没有刘海的屏幕不显示监控条。传感器访问仅用于读取，应用不调节风扇，不上传监控数据。
 
 M5 系列传感器键参考了 [Stats 的传感器列表](https://github.com/exelban/stats/blob/master/Modules/Sensors/values.swift)（[MIT](https://github.com/exelban/stats/blob/master/LICENSE)，© 2019 Serhiy Mytrovtsiy）。修改其他机型的支持时，请同时检查 `Sensors.c` 的键表和 `Metrics.swift` 的索引。
 
