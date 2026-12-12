@@ -1,0 +1,8 @@
+.DS_Store
+backup-*/
+*.o
+*.app/
+*.dSYM/
+.build/
+build/
+.env*
