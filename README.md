@@ -1,6 +1,8 @@
 # NotchVitals
 
-A lightweight macOS monitor for the space beside your MacBook’s camera notch. Built with Swift, AppKit and C. Tested on an M5 Max MacBook Pro running macOS 26.5. The interface is in Simplified Chinese.
+简体中文 · [English](README.en.md)
+
+A lightweight macOS monitor for the space beside your MacBook’s camera notch. Built with Swift, AppKit and C. Tested on an M5 Max MacBook Pro running macOS 26.5. The interface supports English and Simplified Chinese.
 
 NotchVitals 在 MacBook 刘海两侧显示实时数据，下浮面板再提供四个位置。六个位置都可以独立配置。比如左侧看 CPU 温度，右侧看网速，下方看内存、CPU 使用率和两只风扇的转速。
 
@@ -33,11 +35,12 @@ open "$HOME/Applications/NotchVitals.app"
 | 菜单 | 可选内容 |
 | --- | --- |
 | 显示方式 | 常驻两侧、悬停显示两侧、悬停显示下方、单击显示两侧、单击显示下方 |
+| 语言 / Language | 跟随系统、简体中文或 English，切换后立即生效 |
 | 配色方案 | 原生使用透明菜单栏和系统玻璃面板，融入使用黑底与绿蓝文字 |
 | 快速布局 | 默认指标、内存与网速、温度与网速、电池与温度 |
 | 自定义显示 | 刘海左侧、右侧和下方 1–4，各自选择指标 |
 
-单击模式下，点击刘海两侧展开，再点一次或点击外部收起。配置保存在本机。菜单底部可以查看详情或退出。
+单击模式下，点击刘海两侧展开，再点一次或点击外部收起。配置保存在本机。选择「在 GitHub 上点个 Star」只会打开项目主页，不会自动操作你的账号。菜单底部可以查看详情或退出。
 
 ## 读数说明
 

@@ -1,22 +1,52 @@
 import Foundation
 import IOKit.ps
 
+enum Language: String, CaseIterable {
+    case system, chinese = "zh-Hans", english = "en"
+    static var current = Language(rawValue: UserDefaults.standard.string(forKey:"language") ?? "") ?? .system
+    static let preferred = resolve(Locale.preferredLanguages)
+
+    static func resolve(_ preferences:[String]) -> Language {
+        for code in preferences {
+            switch code.lowercased().prefix(2) {
+            case "zh": return .chinese
+            case "en": return .english
+            default: continue
+            }
+        }
+        return .english
+    }
+
+    var title:String {
+        switch self {
+        case .system: return tr("跟随系统", "System Default")
+        case .chinese: return "简体中文"
+        case .english: return "English"
+        }
+    }
+}
+
+func tr(_ zh:String, _ en:String) -> String {
+    let language = Language.current == .system ? Language.preferred : Language.current
+    return language == .chinese ? zh : en
+}
+
 enum Metric: String, CaseIterable {
     case temp, cpu, fan, fan1, fan2, ram, used, swap, network, battery, battTemp
 
     var names: (String, String) {
         switch self {
-        case .temp: return ("CPU 均温", "CPU")
-        case .cpu: return ("CPU 使用率", "CPU")
-        case .fan: return ("风扇最高转速", "RPM")
-        case .fan1: return ("风扇 1", "F1")
-        case .fan2: return ("风扇 2", "F2")
-        case .ram: return ("内存占用率", "RAM")
-        case .used: return ("已用内存", "RAM")
-        case .swap: return ("已用交换空间", "SWAP")
-        case .network: return ("网络速度", "↑↓")
-        case .battery: return ("电池电量", "BAT")
-        case .battTemp: return ("电池温度", "BAT")
+        case .temp: return (tr("CPU 均温","CPU Temp"), "CPU")
+        case .cpu: return (tr("CPU 使用率","CPU Usage"), "CPU")
+        case .fan: return (tr("风扇最高转速","Max Fan Speed"), "RPM")
+        case .fan1: return (tr("风扇 1","Fan 1"), "F1")
+        case .fan2: return (tr("风扇 2","Fan 2"), "F2")
+        case .ram: return (tr("内存占用率","RAM Usage"), "RAM")
+        case .used: return (tr("已用内存","RAM Used"), "RAM")
+        case .swap: return (tr("已用交换空间","Swap Used"), "SWAP")
+        case .network: return (tr("网络速度","Network Speed"), "↑↓")
+        case .battery: return (tr("电池电量","Battery"), "BAT")
+        case .battTemp: return (tr("电池温度","Battery Temp"), "BAT")
         }
     }
 
@@ -39,13 +69,15 @@ struct Rate: Equatable {
     }
 }
 
-let presets: [(String,[Metric])] = [
-    ("默认指标", [.temp,.fan,.temp,.cpu,.fan1,.fan2]),
-    ("内存与网速", [.ram,.network,.cpu,.ram,.used,.network]),
-    ("温度与网速", [.temp,.network,.temp,.cpu,.fan,.network]),
-    ("电池与温度", [.battery,.temp,.battery,.battTemp,.temp,.fan])
-]
-let positions = ["刘海左侧","刘海右侧","下方 1","下方 2","下方 3","下方 4"]
+var presets: [(String,[Metric])] { [
+    (tr("默认指标","Default"), [.temp,.fan,.temp,.cpu,.fan1,.fan2]),
+    (tr("内存与网速","Memory & Network"), [.ram,.network,.cpu,.ram,.used,.network]),
+    (tr("温度与网速","Temperature & Network"), [.temp,.network,.temp,.cpu,.fan,.network]),
+    (tr("电池与温度","Battery & Temperature"), [.battery,.temp,.battery,.battTemp,.temp,.fan])
+] }
+var positions:[String] {
+    [tr("刘海左侧","Left"),tr("刘海右侧","Right")] + (1...4).map { tr("下方 ","Panel ") + String($0) }
+}
 func loadSlots(_ defaults:UserDefaults) -> [Metric] {
     let saved = defaults.stringArray(forKey:"slots") ?? []
     let migrated = saved.map { $0 == "up" || $0 == "down" ? "network" : $0 }
@@ -110,7 +142,7 @@ struct Snapshot {
         case .fan,.fan1,.fan2:
             func valid(_ speed:Double) -> Double { (0..<10000).contains(speed) ? speed : .nan }
             let speed = key == .fan ? fmax(valid(fan1),valid(fan2)) : valid(key == .fan1 ? fan1 : fan2)
-            return value(speed,"",title:compact ? title : (key == .fan ? "最高" : title)+" RPM")
+            return value(speed,"",title:compact ? title : (key == .fan ? tr("最高","Max") : title)+" RPM")
         }
     }
 }
@@ -149,5 +181,5 @@ func appUsage(reset:Bool) -> String {
     let cpu = processUsage(reset ? 1 : 0, &mb)
     let percent = cpu.isFinite ? String(format:"%.2f%%",cpu) : "—"
     let memory = mb.isFinite ? String(format:"%.0f MB",mb) : "—"
-    return "\(chipName)  ·  本应用  CPU \(percent)   内存 \(memory)"
+    return "\(chipName)  ·  \(tr("本应用","App"))  CPU \(percent)   \(tr("内存","RAM")) \(memory)"
 }

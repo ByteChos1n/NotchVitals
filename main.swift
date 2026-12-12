@@ -13,7 +13,15 @@ enum Mode: Int, CaseIterable {
     var click:Bool { self == .clickSides || self == .clickBelow }
     var sideOnly:Bool { self == .sides || self == .clickSides }
     var bottomOnly:Bool { self == .below || self == .clickBelow }
-    var title: String { ["常驻两侧","悬停显示两侧","悬停显示下方","单击显示两侧","单击显示下方"][rawValue] }
+    var title:String {
+        switch self {
+        case .pinned: return tr("常驻两侧","Always Show Sides")
+        case .sides: return tr("悬停显示两侧","Hover for Sides")
+        case .below: return tr("悬停显示下方","Hover for Panel")
+        case .clickSides: return tr("单击显示两侧","Click for Sides")
+        case .clickBelow: return tr("单击显示下方","Click for Panel")
+        }
+    }
 }
 let prefs = UserDefaults.standard
 var mode = Mode(rawValue:prefs.integer(forKey:"mode")) ?? .pinned
@@ -24,6 +32,9 @@ let usageRect = NSRect(x:7,y:55,width:229,height:28)
 func metricRect(_ index:Int) -> NSRect {
     NSRect(x:8+80*(index-2),y:6,width:80,height:44)
 }
+let repositoryURL = URL(string:"https://github.com/ByteChos1n/NotchVitals")!
+var settingsTitle:String { tr("设置 ▾","Settings ▾") }
+func colorName(_ dark:Bool) -> String { dark ? tr("融入","Blend") : tr("原生","Native") }
 let settingsRect = NSRect(x:240,y:58,width:80,height:20)
 
 final class Display:NSView {
@@ -55,17 +66,27 @@ final class Display:NSView {
         prefs.set(list.map(\.rawValue),forKey:"slots")
         configurePanels()
     }
-    let modes = submenu("显示方式   " + mode.title)
+    let modes = submenu(tr("显示方式   ","Display   ") + mode.title)
     for m in Mode.allCases {
         option(modes,m.title,m == mode) { mode = m; prefs.set(m.rawValue,forKey:"mode"); configurePanels() }
     }
-    let colors = submenu("配色方案   " + (blend ? "融入" : "原生"))
+    let colors = submenu(tr("配色方案   ","Theme   ") + colorName(blend))
     for flag in [false,true] {
-        option(colors,flag ? "融入" : "原生",flag == blend) { blend = flag; prefs.set(flag,forKey:"blend"); configurePanels() }
+        option(colors,colorName(flag),flag == blend) { blend = flag; prefs.set(flag,forKey:"blend"); configurePanels() }
+    }
+    let languages = submenu("语言 / Language")
+    for language in Language.allCases {
+        option(languages,language.title,language == Language.current) {
+            guard Language.current != language else { return }
+            Language.current = language
+            prefs.set(language.rawValue,forKey:"language")
+            nativeSettingsButton?.title = settingsTitle
+            configurePanels()
+        }
     }
     menu.addItem(.separator())
-    menu.addItem(.sectionHeader(title:"自定义显示"))
-    let presetMenu = submenu("快速布局")
+    menu.addItem(.sectionHeader(title:tr("自定义显示","Customize")))
+    let presetMenu = submenu(tr("快速布局","Presets"))
     for (title,list) in presets { option(presetMenu,title,list == slots) { save(list) } }
     for (i,metric) in slots.enumerated() {
         if i == 2 { menu.addItem(.separator()) }
@@ -76,8 +97,12 @@ final class Display:NSView {
         }
     }
     menu.addItem(.separator())
-    option(menu,"查看详情") { DispatchQueue.main.async { reveal(details:true); scheduleClose() } }
-    option(menu,"退出 NotchVitals") { app.terminate(nil) }
+    option(menu,tr("查看详情","Show Details")) { DispatchQueue.main.async { reveal(details:true); scheduleClose() } }
+    option(menu,tr("☆ 在 GitHub 上点个 Star ↗","☆ Star on GitHub ↗")) {
+        NSWorkspace.shared.open(repositoryURL)
+    }
+    menu.addItem(.separator())
+    option(menu,tr("退出 NotchVitals","Quit NotchVitals")) { app.terminate(nil) }
     let anchor = NSPoint(x:strip.frame.midX,y:panelVisible ? popFrame.minY-2 : strip.frame.minY-4)
     menu.popUp(positioning:nil, at:strip.isVisible ? anchor : NSEvent.mouseLocation, in:nil)
     inMenu = false
@@ -211,7 +236,7 @@ final class Display:NSView {
  guard blend && needsToDraw(settingsRect) else { return }
  NSColor.white.withAlphaComponent(0.12).setFill()
  NSBezierPath(roundedRect:settingsRect,xRadius:10,yRadius:10).fill()
- label("设置 ▾",settingsRect.minX,settingsRect.midY-7,settingsRect.width,11,.white)
+ label(settingsTitle,settingsRect.minX,settingsRect.midY-7,settingsRect.width,11,.white)
  }
  override func mouseDown(with event:NSEvent){
  let p = convert(event.locationInWindow,from:nil)
@@ -221,6 +246,7 @@ final class Display:NSView {
  }
 }
 // Defer glass, button and tracking resources until the first expansion.
+weak var nativeSettingsButton:NSButton?
 var pop:NSPanel?
 private var panels = [Bool:(window:NSPanel,view:Display)]()
 var detailView: Display? { panels[blend]?.view }
@@ -239,7 +265,7 @@ func panel(_ detail:Bool)->NSPanel {
  if detail { panels[blend] = (p,view) }
  if detail && !blend {
     let glass = NSGlassEffectView(frame:NSRect(origin:.zero,size:popFrame.size))
-    let settingsButton = NSButton(title:"设置 ▾",target:view,action:#selector(Display.settings))
+    let settingsButton = NSButton(title:settingsTitle,target:view,action:#selector(Display.settings))
     glass.cornerRadius = 18
     glass.wantsLayer = true
     glass.layer?.cornerRadius = 18
@@ -250,6 +276,7 @@ func panel(_ detail:Bool)->NSPanel {
     view.autoresizingMask = [.width,.height]
     glass.contentView = view
     p.contentView = glass
+    nativeSettingsButton = settingsButton
     settingsButton.controlSize = .small
     settingsButton.frame = settingsRect
     view.addSubview(settingsButton)

@@ -11,9 +11,11 @@ cat > "$dir/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.chos1n.NotchVitals</string>
 <key>CFBundleName</key><string>NotchVitals</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
