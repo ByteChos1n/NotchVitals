@@ -1,6 +1,48 @@
 import Cocoa
 
+private func checkSpacing() {
+    let notch = NSRect(x:663,y:950,width:185,height:32)
+    func layout(_ l:CGFloat,_ r:CGFloat,_ previous:NotchLayout = .split,menu:MenuSpace = MenuSpace(left:100)) -> NotchLayout {
+        NotchLayout.fit(notch,previous:previous,menu:menu) { $0 >= notch.minX-l && $0 < notch.maxX+r }
+    }
+    precondition(layout(100,100) == .split)
+    precondition(layout(100,24) == .left && layout(24,100) == .right)
+    precondition(layout(24,24) == .below)
+    precondition(layout(100,42) == .split && layout(100,41) == .left)
+    precondition(layout(100,43,.left) == .left && layout(100,48,.left) == .split)
+    precondition(layout(100,43,.below) == .below && layout(100,48,.below) == .split)
+    // Menus drawn directly in the bar cannot be distinguished by a window hit test.
+    precondition(layout(100,100,menu:MenuSpace()) == .split)
+    precondition(layout(100,24,menu:MenuSpace()) == .below)
+    precondition(layout(100,24,menu:MenuSpace(left:69)) == .below)
+    precondition(layout(100,100,menu:MenuSpace(left:0)) == .right)
+    precondition(layout(100,100,menu:MenuSpace(left:0,rightBlocked:true)) == .below)
+    precondition(layout(100,43,.left,menu:MenuSpace()) == .split)
+    for l in stride(from:0,through:100,by:2) {
+        for r in stride(from:0,through:100,by:2) {
+            let placement = layout(CGFloat(l),CGFloat(r))
+            let frame = placement.frame(notch)
+            let folded = placement.frame(notch,showingReadings:false)
+            let trigger = NSPoint(x:notch.midX,y:notch.midY)
+            precondition(frame.contains(trigger) && folded.contains(trigger))
+            precondition(folded == notch)
+            if placement == .below {
+                precondition(notch.contains(folded) && frame.contains(folded))
+                precondition(frame.minY == notch.minY-notch.height && frame.width == folded.width)
+            } else {
+                if frame.minX < notch.minX { precondition(frame.minX >= notch.minX-CGFloat(l)+8) }
+                if frame.maxX > notch.maxX { precondition(frame.maxX <= notch.maxX+CGFloat(r)-8) }
+            }
+            let x0 = placement.column(0,width:frame.width)
+            let x1 = placement.column(1,width:frame.width)
+            precondition(x0 >= 0 && x0+34 <= x1 && x1+34 <= frame.width)
+        }
+    }
+    print("Notch spacing and layout stability checks passed")
+}
+
 func runPanelTests() {
+    checkSpacing()
     precondition(PanelLayout.cell(3).midX == settingsRect.midX)
     precondition(PanelLayout.usage.midY == settingsRect.midY)
     precondition(!PanelLayout.usage.intersects(settingsRect))
@@ -74,12 +116,18 @@ func runPanelTests() {
         for choice in Mode.allCases where choice != .compact {
             mode = choice
             configurePanels()
+            precondition(showingReadings == (choice == .pinned))
+            if !showingReadings { precondition(strip.frame == notchArea) }
             reveal()
+            precondition(showingReadings == !choice.bottomOnly)
+            if choice.bottomOnly { precondition(strip.frame == notchArea) }
             precondition(expanded && panelVisible == !mode.sideOnly)
             precondition((outsideClick != nil) == mode.click)
             reveal(details:true)
             precondition(panelVisible && visibleSlots == (mode.bottomOnly ? 2 : 0)..<6)
             collapse()
+            precondition(showingReadings == (choice == .pinned))
+            if !showingReadings { precondition(strip.frame == notchArea) }
             precondition(!panelVisible && outsideClick == nil)
             precondition((refresh != nil) == (mode == .pinned))
         }

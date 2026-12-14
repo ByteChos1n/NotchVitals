@@ -281,8 +281,9 @@ final class DiagnosticPanel:NSPanel, NSWindowDelegate {
             let empty = r.matched ? tr("可读进程均未达到 0.05%","No observed group reached 0.05%") : tr("没有可比较的进程样本","No comparable processes")
             label(empty,NSRect(x:20,y:185,width:464,height:20),13,secondary,align:.center)
         }
-        label(tr("进程 100% = 1 核   ·   末次可读 ","100% = one core   ·   Readable ")+r.coverage+"   ·   "+r.elapsed,
-              NSRect(x:20,y:264,width:464,height:18),11,secondary)
+        let gap = r.coverageWarning == nil ? "" : tr("   ·   部分负载未覆盖","   ·   Partial CPU coverage")
+        label(tr("进程 100% = 1 核   ·   末次可读 ","100% = one core   ·   Readable ")+r.coverage+"   ·   "+r.elapsed+gap,
+              NSRect(x:20,y:264,width:464,height:18),11,secondary).toolTip = r.coverageWarning
         box(NSRect(x:20,y:288,width:464,height:1))
         label(r.finding(hidden:hiddenNames),NSRect(x:20,y:297,width:464,height:35),12,weight:.medium,wrap:true)
         label(r.heatNote,NSRect(x:20,y:331,width:464,height:33),11.5,secondary,wrap:true)

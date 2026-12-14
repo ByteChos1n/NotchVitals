@@ -1,6 +1,7 @@
 import Cocoa
 import QuartzCore
 import CoreText
+import ApplicationServices
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let mint = NSColor(srgbRed:0.38,green:0.93,blue:0.81,alpha:1)
@@ -50,8 +51,91 @@ var settingsTitle:String { tr("设置 ▾","Settings ▾") }
 func colorName(_ dark:Bool) -> String { dark ? tr("融入","Blend") : tr("原生","Native") }
 let settingsRect = PanelLayout.settings
 
+// All distances are in menu bar points. Keep the camera as the panel anchor
+// even when both readings need to move to the same side.
+enum NotchLayout {
+    case split, left, right, below
+
+    static let wing: CGFloat = 34
+    static let gap: CGFloat = 8
+    static let pair = 2*wing+gap
+    static let singleSpace = wing+gap, pairSpace = pair+gap
+
+    static func fit(_ notch:NSRect, previous:Self = .split, menu:MenuSpace, free:(CGFloat)->Bool) -> Self {
+        func clear(_ edge:CGFloat,_ direction:CGFloat,_ offsets:[CGFloat]) -> Bool {
+            offsets.allSatisfy { free(edge+direction*$0) }
+        }
+        let single: [CGFloat] = [singleSpace-0.5,30,18,6]
+        let extra: [CGFloat] = [pairSpace-0.5,72,60,48]
+        let left = menu.left >= singleSpace && clear(notch.minX,-1,single)
+        let right = !menu.rightBlocked && clear(notch.maxX,1,single)
+        func fitsLeft() -> Bool { menu.left >= pairSpace && clear(notch.minX,-1,extra) }
+        if left && right {
+            // Let a changing badge gain another six points before moving back.
+            let restore = wing + gap + 5.5
+            if previous == .below && (!free(notch.maxX+restore) || !free(notch.minX-restore)) { return .below }
+            if previous == .left && !free(notch.maxX+restore) && fitsLeft() { return .left }
+            if previous == .right && !free(notch.minX-restore) && clear(notch.maxX,1,extra) { return .right }
+            return .split
+        }
+        if left && fitsLeft() { return .left }
+        if right && clear(notch.maxX,1,extra) { return .right }
+        return .below
+    }
+
+    func frame(_ notch:NSRect, showingReadings:Bool = true) -> NSRect {
+        guard showingReadings else { return notch }
+        var f = notch
+        switch self {
+        case .split: return f.insetBy(dx:-Self.wing,dy:0)
+        case .left: f.origin.x -= Self.pair; f.size.width += Self.pair
+        case .right: f.size.width += Self.pair
+        case .below:
+            // Keep the full trigger on the camera as the lower row appears.
+            f.origin.y -= notch.height
+            f.size.height += notch.height
+        }
+        return f
+    }
+
+    func column(_ i:Int,width:CGFloat) -> CGFloat {
+        if self == .split { return i == 0 ? 1 : width-Self.wing-1 }
+        let start = self == .right ? width-Self.pair : (self == .below ? floor((width-Self.pair)/2) : 0)
+        return start + (i == 0 ? 2 : Self.pair-Self.wing-2)
+    }
+}
+
+// App menus share the menu bar window. Without a verified gap, never expand
+// farther into the app menu than the usual single reading.
+struct MenuSpace:Equatable {
+    var left = NotchLayout.singleSpace
+    var rightBlocked = false
+
+    @concurrent static func read(_ pid:pid_t, notch:NSRect, y:CGFloat) async -> Self {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app,0.04)
+        func role(_ x:CGFloat) -> String? {
+            var hit:AXUIElement?, value:CFTypeRef?
+            guard AXUIElementCopyElementAtPosition(app,Float(x),Float(y),&hit) == .success, let hit else { return nil }
+            AXUIElementSetMessagingTimeout(hit,0.04)
+            guard AXUIElementCopyAttributeValue(hit,kAXRoleAttribute as CFString,&value) == .success else { return nil }
+            return value as? String
+        }
+        var room = Self()
+        let left = role(notch.minX-NotchLayout.singleSpace+0.5)
+        if left == kAXMenuBarItemRole { room.left = 0 }
+        else if left == kAXMenuBarRole && role(notch.minX-NotchLayout.pairSpace+0.5) == kAXMenuBarRole {
+            room.left = NotchLayout.pairSpace
+        }
+        room.rightBlocked = role(notch.maxX+6) == kAXMenuBarItemRole
+        return room
+    }
+}
+var notchArea:NSRect?
+var stripLayout:NotchLayout = .split
 var statusItem: NSStatusItem?
 var clickToToggle: Bool { statusItem != nil || mode.click }
+var showingReadings:Bool { mode == .pinned || (mode.sideOnly && expanded) }
 
 func updateStatus() {
     guard let button = statusItem?.button else { return }
@@ -89,7 +173,10 @@ final class Display:NSView {
  }
  override var isFlipped:Bool {true}
  var detail = false
- override func mouseEntered(with event:NSEvent) { if !clickToToggle && diagnosticWindow == nil { reveal() } }
+ private var rowY:CGFloat { !detail && stripLayout == .below ? bounds.height/2 : 0 }
+ override func mouseEntered(with event:NSEvent) {
+    if !clickToToggle && diagnosticWindow == nil { reveal() }
+ }
  override func resetCursorRects() {
     if detail {
         addCursorRect(NSRect(x:0,y:0,width:bounds.width,height:PanelLayout.divider),cursor:.pointingHand)
@@ -173,7 +260,7 @@ final class Display:NSView {
     let anchor = NSPoint(x:frame.midX,y:panelVisible ? popFrame.minY-2 : frame.minY-4)
     menu.popUp(positioning:nil, at:strip.isVisible || statusItem != nil ? anchor : NSEvent.mouseLocation, in:nil)
     inMenu = false
-    if strip.isVisible && !mode.click && strip.frame.contains(NSEvent.mouseLocation) { reveal() }
+    if strip.isVisible && !mode.click && overStrip(NSEvent.mouseLocation) { reveal() }
     scheduleClose()
  }
  @objc func choose(_ item:NSMenuItem) { (item.representedObject as? () -> Void)?() }
@@ -199,7 +286,7 @@ final class Display:NSView {
     return f
  }
 
- private func text(_ string:String, at point:NSPoint, font:NSFont, color:NSColor, width:CGFloat = 0) {
+ private func text(_ string:String, at point:NSPoint, font:NSFont, color:NSColor, width:CGFloat = 0, center:Bool = true) {
     let key = Int(point.x*2)*256 + Int(point.y*2)
     let run:TextRun
     if let old = lines[key], old.text == string, old.font === font {
@@ -211,7 +298,7 @@ final class Display:NSView {
         lines[key] = run
     }
     let scale = width > 0 && run.width > width-2 ? (width-2)/run.width : 1
-    let left = point.x + (width > 0 ? (width-run.width*scale)/2 : 0)
+    let left = point.x + (center && width > 0 ? (width-run.width*scale)/2 : 0)
     // Panel coordinates are optical centers. The narrow menu strip uses top offsets.
     let baseline = point.y + (detail ? font.capHeight*scale/2 : run.ascent*scale + font.pointSize*(1-scale)/2)
     guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -236,7 +323,7 @@ final class Display:NSView {
     let wing:CGFloat = detail ? 2.5 : 2
     for row in 0...1 {
         let rate = row == 0 ? up : down
-        let mid:CGFloat = detail ? (row == 0 ? PanelLayout.titleY : PanelLayout.valueY) : CGFloat(10+row*12)
+        let mid:CGFloat = detail ? (row == 0 ? PanelLayout.titleY : PanelLayout.valueY) : rowY+CGFloat(10+row*12)
         let color = blend ? (row == 0 ? mint : blue) : tint
         let dir:CGFloat = row == 0 ? -1 : 1
         let tip = NSPoint(x:arrowX,y:mid+dir*half)
@@ -255,7 +342,8 @@ final class Display:NSView {
         let y = detail ? mid : mid - font.ascender + font.capHeight/2
         let origin = NSPoint(x:textX,y:(y*2).rounded()/2)
         let digits = detail ? rate.digits : rate.digits + rate.unit.prefix(1)
-        text(digits,at:origin,font:font,color:color,width:detail ? 26 : 0)
+        // Keep the arrow gap fixed and fit wide values such as 999M inside the wing.
+        text(digits,at:origin,font:font,color:color,width:26,center:detail)
         if detail && !rate.unit.isEmpty {
             let unitFont = self.font(10,digits:false)
             let unitColor = blend ? color.withAlphaComponent(0.82) : NSColor.secondaryLabelColor
@@ -269,21 +357,24 @@ final class Display:NSView {
  if !detail {
  // A clear pixel in a borderless window can pass mouse events to the menu bar.
  NSColor.white.withAlphaComponent(1.0 / 255).setFill()
- rect.fill()
- if mode.bottomOnly || (mode.sideOnly && !expanded) { return }
- if blend {
-    NSColor.black.setFill()
-    NSBezierPath(roundedRect:NSRect(x:0,y:-10,width:w,height:bounds.height+10),xRadius:10,yRadius:10).fill()
+ NSRect(x:0,y:0,width:w,height:bounds.height-rowY).fill()
+ if !showingReadings { return }
+ if rowY > 0 { NSBezierPath(rect:NSRect(x:0,y:rowY,width:w,height:rowY)).addClip() }
+ if blend || stripLayout == .below {
+    (blend ? NSColor.black : .windowBackgroundColor).setFill()
+    let width = stripLayout == .below ? NotchLayout.pair : w
+    let body = NSRect(x:floor((w-width)/2),y:rowY-10,width:width,height:bounds.height-rowY+10)
+    NSBezierPath(roundedRect:body,xRadius:10,yRadius:10).fill()
  }
  } else if blend {
     NSColor.black.setFill()
     NSBezierPath(roundedRect:bounds,xRadius:16,yRadius:16).fill()
  }
  for i in (detail ? 2..<6 : 0..<2) {
-    let x:CGFloat = detail ? PanelLayout.cell(i-2).minX : (i == 0 ? 1 : w-35)
+    let x:CGFloat = detail ? PanelLayout.cell(i-2).minX : stripLayout.column(i,width:w)
     if detail && !needsToDraw(PanelLayout.cell(i-2)) { continue }
     if !detail && !rect.intersects(NSRect(x:x,y:0,width:34,height:bounds.height)) { continue }
-    let native:NSColor = detail ? .labelColor : .black.withAlphaComponent(0.81)
+    let native:NSColor = detail || stripLayout == .below ? .labelColor : .black.withAlphaComponent(0.81)
     let tint = blend ? (i == 0 || i == 2 || i == 3 ? mint : blue) : native
     switch readings[i] {
     case let .rates(up,down): drawRates(up,down,at:x,tint:tint)
@@ -292,12 +383,19 @@ final class Display:NSView {
             label(title,x,PanelLayout.titleY,PanelLayout.column,11,tint.withAlphaComponent(blend ? 0.85 : 0.82))
             label(value,x,PanelLayout.valueY,PanelLayout.column,blend ? 18 : 17,tint)
         } else {
-            label(title,x,blend ? 1.5 : 18.5,34,blend ? 9 : 7,tint)
-            label(value,x,blend ? 12 : 6.5,34,blend && i == 0 ? 12 : 11,tint)
+            label(title,x,rowY+(blend ? 1.5 : 18.5),34,blend ? 9 : 7,tint)
+            label(value,x,rowY+(blend ? 12 : 6.5),34,blend && i == 0 ? 12 : 11,tint)
         }
     }
  }
- guard detail else { return }
+ guard detail else {
+    if stripLayout != .split {
+        let divider = stripLayout.column(1,width:w)-2
+        (blend ? NSColor.white : .black).withAlphaComponent(0.22).setFill()
+        NSRect(x:divider,y:rowY+7,width:0.5,height:bounds.height-rowY-14).fill()
+    }
+    return
+ }
  (blend ? NSColor.white.withAlphaComponent(0.16) : NSColor.separatorColor).setFill()
  let margin = w-settingsRect.maxX
  NSRect(x:margin,y:PanelLayout.divider,width:w-2*margin,height:0.5).fill()
@@ -332,6 +430,10 @@ private var panels = [Bool:(window:NSPanel,view:Display)]()
 var detailView: Display? { panels[blend]?.view }
 var panelVisible: Bool { pop?.isVisible == true }
 var anchorFrame: NSRect {
+    if statusItem == nil, var anchor = notchArea {
+        anchor.origin.y = strip.frame.minY
+        return anchor
+    }
     guard let item = statusItem, let screen = item.button?.window?.screen ?? NSScreen.main else { return strip.frame }
     let bounds = screen.frame
     if let frame = item.button?.window?.frame, bounds.intersects(frame),
@@ -416,7 +518,8 @@ func sample(resetCPU:Bool = false, opening:Bool = false) {
         else if statusItem != nil { statusChanged = true }
         else if let view = strip.contentView {
             // Always invalidate the entire side, including its label and background.
-            view.setNeedsDisplay(NSRect(x:i == 0 ? 0 : view.bounds.width-35,y:0,width:35,height:view.bounds.height))
+            let x = stripLayout.column(i,width:view.bounds.width)
+            view.setNeedsDisplay(NSRect(x:x-1,y:0,width:NotchLayout.wing+2,height:view.bounds.height))
         }
     }
     if statusChanged { updateStatus() }
@@ -456,6 +559,7 @@ func monitor(_ range:Range<Int>) {
     }
     let timer = Timer(fire:next,interval:2,repeats:true){ _ in
         originalFire = nil
+        fitStrip()
         sample()
     }
     timer.tolerance = 0.2
@@ -467,6 +571,7 @@ func reveal(details:Bool = false) {
     guard !asleep && (strip.isVisible || statusItem != nil) && !inMenu else { return }
     let first = !expanded
     expanded = true
+    if first && mode.sideOnly { fitStrip(menuChanged:true) }
     if first && clickToToggle {
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown]) { _ in
             if !inMenu { collapse() }
@@ -498,12 +603,16 @@ func animate(_ panel:NSPanel) {
     fade.duration = 0.17
     layer.add(fade,forKey:"reveal")
 }
+func overStrip(_ point:NSPoint) -> Bool {
+    guard strip.frame.contains(point) else { return false }
+    return stripLayout != .below || NSWindow.windowNumber(at:point,belowWindowWithWindowNumber:0) == strip.windowNumber
+}
 func scheduleClose() {
     closeTimer?.invalidate()
     guard expanded && !inMenu && !clickToToggle else { return }
     closeTimer = Timer.scheduledTimer(withTimeInterval:0.32,repeats:false){ _ in
         let point = NSEvent.mouseLocation
-        if !strip.frame.contains(point) && !(panelVisible && popFrame.contains(point)) { collapse() }
+        if !overStrip(point) && !(panelVisible && popFrame.contains(point)) { collapse() }
     }
 }
 func dismiss() {
@@ -515,12 +624,54 @@ func collapse() {
     guard expanded else { return }
     dismiss()
     monitor(statusItem != nil || mode == .pinned ? 0..<2 : 0..<0)
-    if statusItem == nil && mode.sideOnly { strip.contentView?.display() }
+    if statusItem == nil && mode.sideOnly {
+        fitStrip()
+        strip.contentView?.display()
+    }
 }
 func notchFrame() -> NSRect? {
     guard let s = NSScreen.screens.first(where:{$0.safeAreaInsets.top>0}),
           let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea, r.minX > l.maxX else { return nil }
-    return NSRect(x:l.maxX-34,y:l.minY,width:r.minX-l.maxX+68,height:l.height)
+    return NSRect(x:l.maxX,y:l.minY,width:r.minX-l.maxX,height:l.height)
+}
+
+private var menuSpace = MenuSpace()
+private var menuCheck:Task<Void,Never>?
+private let menuAccess = AXIsProcessTrusted() // Never request permission.
+
+// Only check menu roles on app, screen or visibility changes, never on a timer.
+func fitStrip(menuChanged:Bool = false) {
+    guard !asleep, statusItem == nil, let notch = notchArea else { return }
+    if menuChanged && menuAccess {
+        menuCheck?.cancel()
+        menuSpace = MenuSpace()
+        if showingReadings, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           let top = NSScreen.screens.first?.frame.maxY {
+            menuCheck = Task { @MainActor in
+                let room = await MenuSpace.read(pid,notch:notch,y:top-notch.midY)
+                guard !Task.isCancelled, notchArea == notch, showingReadings, menuSpace != room else { return }
+                menuSpace = room
+                fitStrip()
+            }
+        }
+    }
+    // Hidden modes keep only the camera as a trigger. No WindowServer probes.
+    let next:NotchLayout = showingReadings ? placement(for:notch) : .split
+    let target = next.frame(notch,showingReadings:showingReadings)
+    guard next != stripLayout || strip.frame != target else { return }
+    stripLayout = next
+    strip.setFrame(target,display:false)
+    strip.contentView?.needsDisplay = true
+    if let pop, pop.isVisible, pop.frame != popFrame { pop.setFrame(popFrame,display:false) }
+}
+
+private func placement(for notch:NSRect) -> NotchLayout {
+    let below = strip.isVisible ? strip.windowNumber : 0
+    func owner(_ x:CGFloat) -> Int {
+        NSWindow.windowNumber(at:NSPoint(x:x,y:notch.midY),belowWindowWithWindowNumber:below)
+    }
+    let bar = owner(notch.midX)
+    return NotchLayout.fit(notch,previous:stripLayout,menu:menuSpace) { owner($0) == bar }
 }
 
 func configurePanels(notch fullFrame:NSRect? = notchFrame()){
@@ -528,6 +679,7 @@ func configurePanels(notch fullFrame:NSRect? = notchFrame()){
     closeTimer?.invalidate()
     dismiss()
     pop = nil
+    if asleep || fullFrame == nil || mode == .compact { notchArea = nil }
     if asleep { diagnosticWindow?.close() }
     else { diagnosticWindow?.render() }
     guard !asleep, !NSScreen.screens.isEmpty else { strip.orderOut(nil); return }
@@ -552,7 +704,9 @@ func configurePanels(notch fullFrame:NSRect? = notchFrame()){
         NSStatusBar.system.removeStatusItem(item)
         statusItem = nil
     }
-    strip.setFrame(fullFrame,display:false)
+    if notchArea != fullFrame { stripLayout = .split }
+    notchArea = fullFrame
+    fitStrip(menuChanged:true)
     if mode == .pinned { monitor(0..<2) }
     strip.contentView?.display()
     strip.orderFrontRegardless()
@@ -560,9 +714,14 @@ func configurePanels(notch fullFrame:NSRect? = notchFrame()){
 #if PANEL_TESTS
 runPanelTests()
 #else
+// A launch during display sleep misses the earlier sleep notification.
+asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
 configurePanels()
 NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){_ in configurePanels()}
 let workspace = NSWorkspace.shared.notificationCenter
+for event in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+    workspace.addObserver(forName:event,object:nil,queue:.main){ _ in fitStrip(menuChanged:true) }
+}
 workspace.addObserver(forName:NSWorkspace.screensDidSleepNotification,object:nil,queue:.main){_ in asleep=true;configurePanels()}
 workspace.addObserver(forName:NSWorkspace.screensDidWakeNotification,object:nil,queue:.main){_ in asleep=false;configurePanels()}
 final class AppDelegate: NSObject, NSApplicationDelegate {

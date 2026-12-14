@@ -99,6 +99,7 @@ struct DiagnosticReport {
     }
     let groups:[Group]
     let cpu:Double
+    let comparableCPU:Double
     let duration:Double
     let samples:[SystemSample]
     let coverage:String
@@ -135,8 +136,10 @@ struct DiagnosticReport {
             }
         }
         var ranked = [Group]()
+        var total = 0.0
         for (raw,group) in activity {
             let average = 100*group.members.values.reduce(0,+)/elapsed
+            total += average // Count every matched group, even below the display cutoff.
             guard average >= 0.05, let lead = group.members.max(by:{$0.value < $1.value})?.key else { continue }
             let current = last.records[lead.pid]
             let stillVisible = current?.start == lead.start && current?.name == raw
@@ -148,6 +151,8 @@ struct DiagnosticReport {
         ranked.sort { $0.average == $1.average ? $0.name < $1.name : $0.average > $1.average }
         groups = Array(ranked.prefix(5))
         cpu = measured > 0 ? host/measured : .nan
+        comparableCPU = measured == elapsed && !activity.isEmpty
+            ? total / Double(max(1,ProcessInfo.processInfo.activeProcessorCount)) : .nan
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         duration = elapsed*Double(timebase.numer)/Double(timebase.denom)/1e9
@@ -189,6 +194,14 @@ extension DiagnosticReport {
     var peakHeat:SystemSample { samples.max{$0.thermal.rawValue < $1.thermal.rawValue}! }
     var elapsed:String { String(format:"%.1f",duration)+tr(" 秒"," s") }
 
+    // Both numbers are whole-machine percentages. Allow for timing and accounting differences.
+    var coverageWarning:String? {
+        guard comparableCPU.isFinite, cpu-comparableCPU >= max(10,cpu/3) else { return nil }
+        return tr("可比进程合计约占整机 ","Matched processes used about ")+Self.percent(comparableCPU)
+            + tr("，与整机读数差距较大。请在活动监视器中查看所有进程并复测。",
+                 " of system capacity. Some load is unaccounted for. Check All Processes in Activity Monitor.")
+    }
+
     // Half a core is a review threshold, not evidence of a malfunction.
     func finding(hidden:Bool) -> String {
         guard matched else {
@@ -206,7 +219,7 @@ extension DiagnosticReport {
                 : tr(" 有间歇性高占用。保持相同操作再测一次。"," had intermittent high CPU. Repeat under the same workload.")
             return group.title(i+1,hidden:hidden) + summary
         }
-        return tr("前五组未见持续高占用。可在发热或卡顿时重新采样。","No sustained high CPU in the top groups. Rescan during a slowdown or heating.")
+        return coverageWarning ?? tr("前五组未见持续高占用。可在发热或卡顿时重新采样。","No sustained high CPU in the top groups. Rescan during a slowdown or heating.")
     }
 
     private static func suggestion(_ name:String) -> String {
@@ -274,7 +287,10 @@ extension DiagnosticReport {
             lines.append("\""+name+"\""+flag+" | "+Self.percent(g.average)+" | "+series(g.values.map(Self.percent)))
         }
         if groups.isEmpty { lines.append(tr("暂无有效进程数据","No measurable process groups")) }
-        lines += ["",finding(hidden:hidden),heatNote,
+        let summary = finding(hidden:hidden)
+        lines += ["",summary]
+        if let coverageWarning, coverageWarning != summary { lines.append(coverageWarning) }
+        lines += [heatNote,
             tr("末次可读进程数 / 枚举数 ","Final readable / listed processes ")+coverage,
             tr("只统计相邻样本能匹配的进程。— 表示缺测。全程均值可能低估短时或受限进程，同名可能包含不同任务。","Only matching adjacent samples count. — marks missing data. Averages may undercount short-lived or restricted processes. Names can group unrelated tasks.")]
         if !chipName.contains("M5 Max") {

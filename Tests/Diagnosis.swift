@@ -58,6 +58,27 @@ func checkDiagnosis() {
     let missing = DiagnosticReport((0...3).map{sample(UInt64($0),[:])})!
     precondition(missing.groups.isEmpty && missing.temperature == "—" && missing.cpu.isNaN && !missing.matched)
     precondition(!missing.text(hidden:false).lowercased().contains("nan"))
+    // Eight 5%-of-one-core tasks per CPU account for 40% of the whole Mac.
+    // Dropping any groups outside the top five would create a false warning.
+    func coverage(_ host:Double, incomplete:Bool = false) -> DiagnosticReport {
+        let count = 8*ProcessInfo.processInfo.activeProcessorCount
+        let frames = (0...3).map { i -> DiagnosticSample in
+            var rows = [pid_t:Counter]()
+            for p in 1...count {
+                rows[pid_t(p)] = Counter(name:"Job \(p)",start:1,cpu:UInt64(i*5))
+            }
+            return sample(UInt64(i*100),rows,cpu:incomplete && i == 2 ? .nan : host)
+        }
+        return DiagnosticReport(frames)!
+    }
+    let full = coverage(40)
+    precondition(full.groups.count == 5 && full.comparableCPU == 40 && full.coverageWarning == nil)
+    precondition(coverage(51).coverageWarning == nil && coverage(80,incomplete:true).coverageWarning == nil)
+    let gap = coverage(80)
+    precondition(gap.coverageWarning?.contains("40.0%") == true)
+    precondition(gap.finding(hidden:false).contains("Activity Monitor"))
+    precondition(gap.text(hidden:true).components(separatedBy:"Activity Monitor").count == 2)
+    precondition(!gap.text(hidden:true).contains("Job ") && missing.coverageWarning == nil)
     precondition(DiagnosticReport([]) == nil && DiagnosticReport(Array(repeating:frames[0],count:4)) == nil)
     precondition(DiagnosticReport.safeName("/Users/a/Tool\n|x\u{202E}x") == "Tool x x")
     print("CPU attribution, thermal, missing data and privacy checks passed")

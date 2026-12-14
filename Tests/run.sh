@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+clang -O2 Tests/Sensors.c -framework IOKit -o "$work/sensor-test"
+"$work/sensor-test"
 clang -O2 -c Sensors.c -o "$work/Sensors.o"
 swiftc -target arm64-apple-macos26.0 -O Tests/ChipName.swift Tests/Diagnosis.swift Metrics.swift Diagnostics.swift "$work/Sensors.o" \
     -import-objc-header Sensors.h -framework IOKit -o "$work/test"

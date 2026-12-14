@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 typedef struct {
  uint32_t key;
  char version[6];
@@ -12,16 +13,27 @@ typedef struct {
  uint8_t bytes[32];
 } Packet;
 static io_connect_t port;
-static int query(Packet *in,Packet *out){
- if(!port){
- io_service_t svc=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("AppleSMC"));
- if(!svc)return 0;
- kern_return_t r=IOServiceOpen(svc,mach_task_self(),0,&port);
- IOObjectRelease(svc); if(r)return 0;
- }
- size_t n=sizeof(Packet);
- if(IOConnectCallStructMethod(port,2,in,sizeof(Packet),out,&n)){IOServiceClose(port);port=0;return 0;}
- return !out->result;
+static const uint64_t second = 1000000000ULL;
+static int query(Packet *in, Packet *out) {
+    if (!port) {
+        // A failed connection should not trigger a new lookup for every core.
+        static uint64_t retryConnection;
+        uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        if (now < retryConnection) return 0;
+        retryConnection = now + 2 * second;
+        io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"));
+        if (!svc) return 0;
+        kern_return_t r = IOServiceOpen(svc, mach_task_self(), 0, &port);
+        IOObjectRelease(svc);
+        if (r) { port = 0; return 0; }
+    }
+    size_t n = sizeof(Packet);
+    if (IOConnectCallStructMethod(port, 2, in, sizeof(Packet), out, &n)) {
+        IOServiceClose(port);
+        port = 0;
+        return 0;
+    }
+    return n == sizeof(Packet) && !out->result;
 }
 // M5 Max: 18 CPU cores followed by two fan tachometers and battery temperature.
 double sensor(unsigned index){
@@ -29,13 +41,25 @@ double sensor(unsigned index){
    'Tp00','Tp04','Tp08','Tp0C','Tp0G','Tp0K','Tp0O','Tp0R','Tp0U',
    'Tp0X','Tp0a','Tp0d','Tp0g','Tp0j','Tp0m','Tp0p','Tp0u','Tp0y','F0Ac','F1Ac','TB0T'
  };
- static Packet requests[sizeof(keys)/sizeof(*keys)];
- if(index>=sizeof(keys)/sizeof(*keys))return NAN;
+ enum { count=sizeof(keys)/sizeof(*keys) };
+ static Packet requests[count];
+ static uint64_t retryKey[count];
+ if(index>=count)return NAN;
  Packet *i=&requests[index],o={0};
  if(!i->info.size){
+   if(retryKey[index] && clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)<retryKey[index])return NAN;
    i->key=keys[index];
    i->op=9;
-   if(!query(i,&o) || !o.info.size || o.info.size>sizeof(o.bytes))return NAN;
+   int ok=query(i,&o);
+   // A missing or unsupported key is common on other Macs. Retry it lazily,
+   // without slowing down working sensors or caching a connection failure.
+   uint32_t size=o.info.size, type=o.info.type;
+   int supported=(type=='flt ' && size==4) || ((type=='fpe2' || type=='sp78') && size==2);
+   if(!ok || !supported){
+     if(port)retryKey[index]=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)+60*second;
+     return NAN;
+   }
+   retryKey[index]=0;
    i->info=o.info;
    i->op=5;
  }
